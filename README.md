@@ -79,6 +79,8 @@ Set `DIVYAM_API_KEY` in `.env` (optional: `DIVYAM_MODEL_SMART`, `DIVYAM_MODEL_FA
 
 ## Layout
 
+
+
 ```
 web/
   server/
