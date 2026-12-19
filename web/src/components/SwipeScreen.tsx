@@ -1,0 +1,278 @@
+import { AnimatePresence, motion } from 'framer-motion';
+import { Gift, Heart, Inbox, RotateCcw, Star, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '../api';
+import { APP_NAME, seeded, simulateOutcome, WEEK_GOAL } from '../lib';
+import type { Dir, Job, Persona, Swipe } from '../types';
+import JobCard from './JobCard';
+import { JobSheet, MatchesDrawer, MatchOverlay } from './Overlays';
+
+type Props = {
+  persona: Persona;
+  week: number;
+  swipes: Swipe[];
+  setSwipes: (f: (s: Swipe[]) => Swipe[]) => void;
+  onWrap: (weekSwipes: Swipe[]) => void;
+  onShowProfile: () => void;
+  onRestart: () => void;
+};
+
+const QUIPS: Record<Dir, string[]> = {
+  right: ['Application sent ✈️', 'Shot your shot 🏀', 'Résumé delivered 📬', 'They’ll see you soon 👀'],
+  left: ['Not your type 💅', 'Next! ⏭️', 'Swiped into the void 🕳️', 'Boundaries ✨'],
+  super: ['SUPER-applied ⭐ They’ll notice', 'Big energy ⭐'],
+};
+
+export default function SwipeScreen({ persona, week, swipes, setSwipes, onWrap, onShowProfile, onRestart }: Props) {
+  const [deck, setDeck] = useState<Job[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState<string | null>(null);
+  const [force, setForce] = useState<Dir | null>(null);
+  const [matchJob, setMatchJob] = useState<Job | null>(null);
+  const [infoJob, setInfoJob] = useState<Job | null>(null);
+  const [drawer, setDrawer] = useState(false);
+  const [toast, setToast] = useState<{ text: string; key: number; dir: Dir } | null>(null);
+  const fetching = useRef(false);
+
+  const weekSwipes = useMemo(() => swipes.filter((s) => s.week === week), [swipes, week]);
+  const weekDone = weekSwipes.length >= WEEK_GOAL;
+  const totalLikes = swipes.filter((s) => s.dir !== 'left').length;
+
+  const refill = useCallback(
+    async (current: Job[]) => {
+      if (fetching.current) return;
+      fetching.current = true;
+      try {
+        const exclude = [...swipes.map((s) => s.job.id), ...current.map((j) => j.id)];
+        const { cards } = await api.deck(persona, exclude);
+        setDeck((d) => [...d, ...cards.filter((c) => !d.some((x) => x.id === c.id))]);
+        setErr(null);
+      } catch (e) {
+        setErr((e as Error).message);
+      } finally {
+        fetching.current = false;
+        setLoading(false);
+      }
+    },
+    [persona, swipes],
+  );
+
+  useEffect(() => {
+    refill([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!loading && deck.length < 6) refill(deck);
+  }, [deck, loading, refill]);
+
+  const deckRef = useRef(deck);
+  deckRef.current = deck;
+
+  const handleSwipe = useCallback(
+    (dir: Dir) => {
+      setForce(null);
+      const job = deckRef.current[0];
+      if (!job) return;
+      setDeck((d) => (d[0]?.id === job.id ? d.slice(1) : d));
+      const outcome = dir === 'left' ? undefined : simulateOutcome(job, dir === 'super');
+      setSwipes((s) => [...s, { job, dir, at: Date.now(), week, outcome }]);
+      const q = QUIPS[dir];
+      setToast({ text: q[Math.floor(Math.random() * q.length)], key: Date.now(), dir });
+      if (dir === 'super' || (dir === 'right' && job.score >= 90 && Math.random() < 0.55)) {
+        setTimeout(() => setMatchJob(job), 150);
+      }
+    },
+    [setSwipes, week],
+  );
+
+  const undo = () => {
+    const last = weekSwipes[weekSwipes.length - 1];
+    if (!last) return;
+    setSwipes((s) => s.slice(0, -1));
+    setDeck((d) => [last.job, ...d]);
+  };
+
+  const trigger = useCallback(
+    (d: Dir) => {
+      if (!deck.length || force || matchJob || infoJob) return;
+      setForce(d);
+    },
+    [deck.length, force, matchJob, infoJob],
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowRight') trigger('right');
+      else if (e.key === 'ArrowLeft') trigger('left');
+      else if (e.key === 'ArrowUp') trigger('super');
+      else if (e.key === 'Escape') {
+        setMatchJob(null);
+        setInfoJob(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [trigger]);
+
+  // If the user hasn't swiped much, pad the week with simulated swipes from the
+  // deck so the Wrapped always has a good story to tell (mock data).
+  function wrap() {
+    let ws = [...weekSwipes];
+    if (ws.length < 12) {
+      const rnd = seeded(week * 101 + ws.length);
+      const pool = deck.slice(1).filter((j) => !ws.some((s) => s.job.id === j.id));
+      const need = Math.min(pool.length, 14 - ws.length);
+      for (let i = 0; i < need; i++) {
+        const job = pool[i];
+        const r = rnd();
+        const dir: Dir = r < 0.08 ? 'super' : r < 0.45 ? 'right' : 'left';
+        const daysBack = Math.floor(rnd() * 6) + 1;
+        const hour = rnd() < 0.55 ? 21 + Math.floor(rnd() * 4) : 9 + Math.floor(rnd() * 10);
+        const d = new Date();
+        d.setDate(d.getDate() - daysBack);
+        d.setHours(hour % 24, Math.floor(rnd() * 60));
+        ws.push({ job, dir, at: d.getTime(), week, outcome: dir === 'left' ? undefined : simulateOutcome(job, dir === 'super'), simulated: true });
+      }
+    }
+    onWrap(ws);
+  }
+
+  const progress = Math.min(1, weekSwipes.length / WEEK_GOAL);
+
+  return (
+    <div className="flex h-full flex-col">
+      {/* Top bar */}
+      <header className="flex items-center justify-between gap-3 px-4 pt-4 md:px-8">
+        <button onClick={() => confirm("Start over with a new resume? Your swipes will be cleared.") && onRestart()} className="font-display text-lg font-black" title="Start over">
+          <span className="text-gradient">{APP_NAME}</span>
+        </button>
+
+        <button onClick={wrap} className="glass group flex items-center gap-3 rounded-full py-1.5 pr-4 pl-1.5" title="Wrap this week">
+          <div className="relative h-9 w-9">
+            <svg className="absolute inset-0 -rotate-90" viewBox="0 0 36 36">
+              <circle cx="18" cy="18" r="15" stroke="rgba(255,255,255,.15)" strokeWidth="3.5" fill="none" />
+              <motion.circle
+                cx="18" cy="18" r="15" stroke="url(#wk)" strokeWidth="3.5" fill="none" strokeLinecap="round"
+                strokeDasharray={94.2}
+                animate={{ strokeDashoffset: 94.2 * (1 - progress) }}
+              />
+              <defs>
+                <linearGradient id="wk"><stop stopColor="#ff3d8b" /><stop offset="1" stopColor="#ffb13d" /></linearGradient>
+              </defs>
+            </svg>
+            <Gift className="absolute inset-0 m-auto h-4 w-4 text-white/80 group-hover:text-amber" />
+          </div>
+          <div className="text-left leading-tight">
+            <div className="font-display text-sm font-bold">Week {week}</div>
+            <div className="text-[11px] text-white/55">{weekSwipes.length}/{WEEK_GOAL} swipes<span className="hidden sm:inline"> · wrap it</span></div>
+          </div>
+        </button>
+
+        <div className="flex items-center gap-2">
+          <button onClick={() => setDrawer(true)} className="glass relative rounded-full p-2.5" title="Matches">
+            <Inbox className="h-5 w-5" />
+            {totalLikes > 0 && (
+              <span className="absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-pink px-1 text-[10px] font-bold">{totalLikes}</span>
+            )}
+          </button>
+          <button
+            onClick={onShowProfile}
+            className="flex h-10 w-10 items-center justify-center rounded-full text-xl"
+            style={{ background: `linear-gradient(140deg, ${persona.archetype.gradient.join(',')})` }}
+            title="Your dev card"
+          >
+            {persona.archetype.emoji}
+          </button>
+        </div>
+      </header>
+
+      <AnimatePresence>
+        {weekDone && (
+          <motion.button
+            onClick={wrap}
+            initial={{ y: -20, opacity: 0 }}
+            animate={{ y: 0, opacity: 1, scale: [1, 1.04, 1] }}
+            transition={{ scale: { repeat: Infinity, duration: 1.6 } }}
+            className="mx-auto mt-3 rounded-full bg-gradient-to-r from-violet via-pink to-amber px-5 py-2 font-display text-sm font-bold shadow-[0_0_40px_-8px_#ff3d8b]"
+          >
+            🎁 Your Week {week} Wrapped is ready. Unwrap it!
+          </motion.button>
+        )}
+      </AnimatePresence>
+
+      {/* Deck */}
+      <div className="relative flex min-h-0 flex-1 items-center justify-center px-4">
+        <div className="relative h-[min(560px,68vh)] w-[min(380px,92vw)]">
+          {loading && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-[2rem] border border-white/10 bg-white/5">
+              <motion.div className="text-5xl" animate={{ rotate: [0, 15, -15, 0] }} transition={{ repeat: Infinity, duration: 1 }}>🃏</motion.div>
+              <div className="text-white/60">Dealing your deck from hirist…</div>
+            </div>
+          )}
+          {!loading && deck.length === 0 && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-[2rem] border border-white/10 bg-white/5 p-8 text-center">
+              <div className="text-5xl">🫠</div>
+              <div className="font-display font-bold">You’ve swiped through everything</div>
+              <div className="text-sm text-white/60">{err ?? 'Wrap your week, or come back for fresh postings.'}</div>
+            </div>
+          )}
+          {deck.slice(0, 3).map((job, i) => (
+            <JobCard key={job.id} job={job} depth={i} force={i === 0 ? force : null} onSwipe={handleSwipe} onInfo={() => setInfoJob(job)} />
+          ))}
+        </div>
+
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              key={toast.key}
+              className={`pointer-events-none absolute bottom-2 rounded-full px-4 py-2 text-sm font-semibold ${toast.dir === 'left' ? 'bg-white/10' : toast.dir === 'super' ? 'bg-cyan/25 text-cyan' : 'bg-mint/20 text-mint'}`}
+              initial={{ y: 20, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: -10, opacity: 0 }}
+              onAnimationComplete={() => setTimeout(() => setToast((t) => (t?.key === toast.key ? null : t)), 900)}
+            >
+              {toast.text}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Controls */}
+      <div className="flex items-center justify-center gap-4 pt-2 pb-6 md:gap-6">
+        <CtrlBtn onClick={undo} size="sm" title="Undo" disabled={!weekSwipes.length}>
+          <RotateCcw className="h-5 w-5 text-amber" />
+        </CtrlBtn>
+        <CtrlBtn onClick={() => trigger('left')} size="lg" title="Pass (←)" glow="#ff3d8b">
+          <X className="h-8 w-8 text-pink" strokeWidth={3} />
+        </CtrlBtn>
+        <CtrlBtn onClick={() => trigger('super')} size="sm" title="Super apply (↑)" glow="#00d4ff">
+          <Star className="h-5 w-5 fill-cyan text-cyan" />
+        </CtrlBtn>
+        <CtrlBtn onClick={() => trigger('right')} size="lg" title="Apply (→)" glow="#00e5a0">
+          <Heart className="h-8 w-8 fill-mint text-mint" />
+        </CtrlBtn>
+      </div>
+      <div className="hidden pb-3 text-center text-xs text-white/35 md:block">← pass · ↑ super apply · → apply · tap ⓘ for the full listing</div>
+
+      <MatchOverlay job={matchJob} persona={persona} onClose={() => setMatchJob(null)} />
+      <JobSheet job={infoJob} onClose={() => setInfoJob(null)} />
+      <MatchesDrawer open={drawer} swipes={swipes} week={week} onClose={() => setDrawer(false)} />
+    </div>
+  );
+}
+
+function CtrlBtn({ children, onClick, size, title, glow, disabled }: { children: React.ReactNode; onClick: () => void; size: 'sm' | 'lg'; title: string; glow?: string; disabled?: boolean }) {
+  return (
+    <motion.button
+      onClick={onClick}
+      title={title}
+      disabled={disabled}
+      whileHover={{ scale: 1.1, boxShadow: glow ? `0 0 30px -4px ${glow}` : undefined }}
+      whileTap={{ scale: 0.88 }}
+      className={`glass flex items-center justify-center rounded-full disabled:opacity-30 ${size === 'lg' ? 'h-16 w-16 md:h-[72px] md:w-[72px]' : 'h-12 w-12'}`}
+    >
+      {children}
+    </motion.button>
+  );
+}

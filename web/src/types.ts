@@ -1,0 +1,60 @@
+export type Market = {
+  skill: string;
+  activeJobs: number;
+  totalJobs: number;
+  avgMinSalary: number;
+  avgMaxSalary: number;
+  candidatesPerJob: number | null;
+  medianExpectedCtc: number | null;
+  paired: string[];
+  monthly: { month: string; jobs: number }[];
+  topCompanies: string[];
+};
+
+export type Persona = {
+  name: string;
+  headline: string;
+  experienceYears: number;
+  city: string | null;
+  skills: string[];
+  source: 'vidya' | 'heuristic' | 'demo';
+  archetype: { title: string; emoji: string; power: string; gradient: [string, string] };
+  level: number;
+  levelName: string;
+  stats: { name: string; value: number }[];
+  rarity: 'Legendary' | 'Epic' | 'Rare' | 'Common';
+  market: Market[];
+  unlockNext: string[];
+};
+
+export type Job = {
+  id: number;
+  title: string;
+  company: string;
+  companyId: number;
+  minExp: number | null;
+  maxExp: number | null;
+  minSal: number | null;
+  maxSal: number | null;
+  workMode: 'Office' | 'Remote' | 'Hybrid';
+  postedOn: string;
+  applicants: number;
+  skills: string[];
+  matched: string[];
+  cities: string[];
+  shortlistRate: number;
+  score: number;
+  reasons: string[];
+};
+
+export type Dir = 'left' | 'right' | 'super';
+export type Outcome = 'Called' | 'Shortlisted' | 'Viewed' | 'Ghosted' | 'Rejected';
+
+export type Swipe = {
+  job: Job;
+  dir: Dir;
+  at: number;
+  week: number;
+  outcome?: Outcome; // only for right / super
+  simulated?: boolean;
+};
