@@ -3,8 +3,11 @@ import { ArrowRight, Copy, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { APP_NAME, companyColors, monogram, salary, shortCity } from '../lib';
-import type { Outcome, Persona, Swipe } from '../types';
+import type { Outcome, Persona, Swipe, Twin } from '../types';
+import { wrappedIntro, wrappedOutro } from '../lines';
+import { speak, stop } from '../voice';
 import { fireConfetti } from './Overlays';
+import VoiceCaption from './VoiceCaption';
 
 const SLIDE_MS = 6500;
 
@@ -69,7 +72,11 @@ function useStats(swipes: Swipe[]) {
             ? { title: 'Lunch-Break Lurker', emoji: '🥪', line: 'One bite, one swipe.' }
             : { title: '9-to-5 Hustler', emoji: '💼', line: 'Job hunting on company time? Bold.' };
 
-    return { total: swipes.length, likes: likes.length, rights, supers, lefts, rate, pick, pickierThan, mode, city, avgSal, topSkills, crush, avgScore, outcomes, clock, chrono };
+    const deals = swipes.filter((s) => s.negotiated);
+    const dealGain = Math.round(deals.reduce((a, s) => a + (s.negotiated!.to - s.negotiated!.from), 0) * 10) / 10;
+    const bestDeal = [...deals].sort((a, b) => b.negotiated!.to - b.negotiated!.from - (a.negotiated!.to - a.negotiated!.from))[0];
+
+    return { deals: deals.length, dealGain, bestDeal, total: swipes.length, likes: likes.length, rights, supers, lefts, rate, pick, pickierThan, mode, city, avgSal, topSkills, crush, avgScore, outcomes, clock, chrono };
   }, [swipes]);
 }
 
@@ -78,13 +85,17 @@ type S = ReturnType<typeof useStats>;
 export default function Wrapped({ persona, week, swipes, onDone }: { persona: Persona; week: number; swipes: Swipe[]; onDone: () => void }) {
   const st = useStats(swipes);
   const [market, setMarket] = useState<any>(null);
+  const [twin, setTwin] = useState<Twin | null | 'none'>(null);
   const [i, setI] = useState(0);
 
   useEffect(() => {
     api.wrappedMarket(persona.city, st.topSkills[0]?.[0] ?? persona.skills[0]).then(setMarket).catch(() => setMarket({}));
   }, [persona, st.topSkills]);
+  useEffect(() => {
+    api.twin(persona).then(setTwin).catch(() => setTwin('none'));
+  }, [persona]);
 
-  const slides = buildSlides(st, persona, week, market);
+  const slides = buildSlides(st, persona, week, market, twin);
   const last = slides.length - 1;
 
   useEffect(() => {
@@ -92,6 +103,14 @@ export default function Wrapped({ persona, week, swipes, onDone }: { persona: Pe
     const t = setTimeout(() => setI((x) => Math.min(last, x + 1)), SLIDE_MS);
     return () => clearTimeout(t);
   }, [i, last]);
+
+  useEffect(() => {
+    if (i === 0) speak(wrappedIntro(persona, week));
+    else if (i === last) speak(wrappedOutro(st.outcomes.Called + st.outcomes.Shortlisted));
+    else stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [i]);
+  useEffect(() => () => stop(), []);
 
   useEffect(() => {
     if (slides[i]?.confetti) fireConfetti();
@@ -164,6 +183,7 @@ export default function Wrapped({ persona, week, swipes, onDone }: { persona: Pe
             />
           </>
         )}
+        <VoiceCaption className="top-20" />
         {i === last && (
           <SummaryActions st={st} persona={persona} week={week} onDone={onDone} />
         )}
@@ -199,7 +219,7 @@ const Big = ({ children, className = '' }: { children: React.ReactNode; classNam
   <div className={`font-display leading-[0.9] font-black ${className}`}>{children}</div>
 );
 
-function buildSlides(st: S, persona: Persona, week: number, market: any) {
+function buildSlides(st: S, persona: Persona, week: number, market: any, twin: Twin | null | 'none') {
   const slides: { bg: string; node: React.ReactNode; dark?: boolean; confetti?: boolean }[] = [];
 
   slides.push({
@@ -342,6 +362,30 @@ function buildSlides(st: S, persona: Persona, week: number, market: any) {
     });
   }
 
+  if (st.deals > 0 && st.bestDeal) {
+    const d = st.bestDeal.negotiated!;
+    slides.push({
+      bg: 'linear-gradient(160deg,#0b0614,#3b0a2a 55%,#ff3d8b)',
+      confetti: true,
+      node: (
+        <div>
+          <motion.div {...up(0.1)} className="text-lg font-bold tracking-[0.3em] text-pink uppercase">⚔️ Boss fights won</motion.div>
+          <motion.div {...up(0.3)} className="mt-6 text-xl font-semibold text-white/80">You talked recruiters up by</motion.div>
+          <Big className="my-2 text-[6.5rem] text-mint">+<CountUp to={st.dealGain} decimals={1} delay={0.6} /></Big>
+          <motion.div {...up(0.8)} className="text-2xl font-bold">lakh a year</motion.div>
+          <motion.div {...up(1.6)} className="mt-8 rounded-2xl bg-white/10 p-4 backdrop-blur">
+            <div className="text-sm text-white/60">Best deal</div>
+            <div className="font-display text-xl font-bold">{st.bestDeal.job.company}</div>
+            <div className="text-white/80">
+              ₹{d.from} → <b className="text-mint">₹{d.to} LPA</b> (+{Math.round(((d.to - d.from) / d.from) * 100)}%)
+            </div>
+          </motion.div>
+          <motion.div {...up(2.2)} className="mt-4 text-sm text-white/60">Armed with real market data from hirist. The recruiters never stood a chance.</motion.div>
+        </div>
+      ),
+    });
+  }
+
   const oc = st.outcomes;
   const backs = oc.Called + oc.Shortlisted;
   slides.push({
@@ -373,6 +417,17 @@ function buildSlides(st: S, persona: Persona, week: number, market: any) {
       </div>
     ),
   });
+
+  if (twin !== 'none') {
+    slides.push({
+      bg: 'linear-gradient(160deg,#ff5f3d,#ff3d8b 60%,#7b5cff)',
+      node: twin === null ? (
+        <div className="animate-pulse text-center text-xl font-semibold">Searching 1 lakh techies for your twin…</div>
+      ) : (
+        <TwinSlide twin={twin} st={st} persona={persona} />
+      ),
+    });
+  }
 
   const sk = market?.skill;
   const rising = market?.risingSkills?.[0];
@@ -441,7 +496,7 @@ function Summary({ st, persona, week }: { st: S; persona: Persona; week: number 
     ['Swipes', st.total],
     ['Applied', st.likes],
     ['Swiped back', st.outcomes.Called + st.outcomes.Shortlisted],
-    ['Avg match', st.avgScore + '%'],
+    st.deals ? ['Negotiated', `+₹${st.dealGain}L`] : ['Avg match', st.avgScore + '%'],
   ];
   return (
     <motion.div initial={{ scale: 0.85, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring', delay: 0.2 }} className="-mt-10 rounded-[2rem] bg-ink p-6 text-white shadow-2xl">
@@ -490,6 +545,56 @@ function SummaryActions({ st, persona, week, onDone }: { st: S; persona: Persona
       <button onClick={onDone} className="flex flex-[1.4] items-center justify-center gap-2 rounded-full bg-white py-3.5 font-display font-bold text-ink">
         Start Week {week + 1} <ArrowRight className="h-4 w-4" />
       </button>
+    </div>
+  );
+}
+
+function TwinSlide({ twin, st, persona }: { twin: Twin; st: S; persona: Persona }) {
+  const o = twin.outcomes;
+  const heard = Object.entries(o).filter(([k]) => k !== 'Applied').reduce((a, [, v]) => a + v, 0);
+  const hike = twin.currentCtc && twin.expectedCtc ? Math.round(((twin.expectedCtc - twin.currentCtc) / twin.currentCtc) * 100) : null;
+  const first = twin.name.split(' ')[0];
+  return (
+    <div>
+      <motion.div {...up(0.1)} className="text-xl font-semibold text-white/85">Out of 1 lakh techies on hirist…</motion.div>
+      <motion.div {...up(0.4)}>
+        <Big className="mt-2 text-5xl">Meet your twin 👯</Big>
+      </motion.div>
+      <motion.div initial={{ rotate: 6, scale: 0.6, opacity: 0 }} animate={{ rotate: 2, scale: 1, opacity: 1 }} transition={{ delay: 1, type: 'spring' }} className="mt-6 rounded-3xl bg-ink p-5 text-white shadow-2xl">
+        <div className="flex items-center gap-3">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-amber to-pink font-display text-lg font-black">{first[0]}</div>
+          <div className="min-w-0">
+            <div className="font-display text-lg font-bold">{twin.name}</div>
+            <div className="truncate text-sm text-white/60">{twin.headline} · {twin.experience} yrs · {twin.city}</div>
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {twin.sharedSkills.map((s) => (
+            <span key={s} className="rounded-full bg-mint/15 px-2.5 py-1 text-[11px] font-semibold text-mint">✓ {s}</span>
+          ))}
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-2 text-center">
+          <div className="rounded-2xl bg-white/5 p-3">
+            <div className="font-display text-2xl font-black"><CountUp to={twin.applicationsTotal} delay={1.4} /></div>
+            <div className="text-[11px] text-white/55">jobs they applied to</div>
+          </div>
+          <div className="rounded-2xl bg-white/5 p-3">
+            <div className="font-display text-2xl font-black">{twin.expectedCtc ? `₹${twin.expectedCtc}` : '—'}</div>
+            <div className="text-[11px] text-white/55">LPA they’re asking{hike ? ` (+${hike}%)` : ''}</div>
+          </div>
+        </div>
+      </motion.div>
+      <motion.div {...up(2.2)} className="mt-5 text-lg font-semibold">
+        {heard > 0
+          ? `Recruiters responded to ${heard} of ${first}'s last ${Object.values(o).reduce((a, b) => a + b, 0)} applications.`
+          : `${first} is still waiting to hear back. Classic.`}{' '}
+        You applied to {st.likes} this week. {st.likes * 4 >= twin.applicationsTotal ? 'You’re out-hustling your twin. 🏃' : 'Time to out-hustle them. 🏃'}
+      </motion.div>
+      {twin.theirExtraSkills.length > 0 && (
+        <motion.div {...up(2.6)} className="mt-2 text-sm text-white/75">
+          They also know {twin.theirExtraSkills.slice(0, 3).join(', ')}. {persona.name.split(' ')[0]}, just saying.
+        </motion.div>
+      )}
     </div>
   );
 }

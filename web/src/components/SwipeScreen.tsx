@@ -1,10 +1,15 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Gift, Heart, Inbox, RotateCcw, Star, X } from 'lucide-react';
+import { Gift, Heart, Inbox, RotateCcw, Star, Volume2, VolumeX, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { APP_NAME, seeded, simulateOutcome, WEEK_GOAL } from '../lib';
 import type { Dir, Job, Persona, Swipe } from '../types';
+import { matchLine, pitchLine, quip } from '../lines';
+import { speak, stop, toggleMute, useVoice } from '../voice';
 import JobCard from './JobCard';
+import VoiceCaption from './VoiceCaption';
+import BossFight from './BossFight';
+import { describeTaste, learnTaste, tasteBonus } from '../taste';
 import { JobSheet, MatchesDrawer, MatchOverlay } from './Overlays';
 
 type Props = {
@@ -30,13 +35,38 @@ export default function SwipeScreen({ persona, week, swipes, setSwipes, onWrap, 
   const [force, setForce] = useState<Dir | null>(null);
   const [matchJob, setMatchJob] = useState<Job | null>(null);
   const [infoJob, setInfoJob] = useState<Job | null>(null);
+  const [bossJob, setBossJob] = useState<Job | null>(null);
   const [drawer, setDrawer] = useState(false);
   const [toast, setToast] = useState<{ text: string; key: number; dir: Dir } | null>(null);
   const fetching = useRef(false);
+  const voice = useVoice();
+  const narr = useRef({ leftStreak: 0, rights: 0, count: 0, lastQuip: -99 });
+
+  useEffect(() => () => stop(), []);
 
   const weekSwipes = useMemo(() => swipes.filter((s) => s.week === week), [swipes, week]);
   const weekDone = weekSwipes.length >= WEEK_GOAL;
   const totalLikes = swipes.filter((s) => s.dir !== 'left').length;
+
+  // Learn from every swipe and re-rank the cards the user hasn't seen yet
+  // (the top two stay put so nothing jumps under their thumb).
+  const taste = useMemo(() => learnTaste(swipes), [swipes]);
+  const tasteChip = useMemo(() => describeTaste(taste), [taste]);
+  useEffect(() => {
+    if (taste.n < 3) return;
+    setDeck((d) => {
+      if (d.length < 4) return d;
+      // Twin picks keep their slots; everything else re-sorts around them.
+      const rest = d.slice(2);
+      const sorted = rest
+        .filter((j) => !j.twinPick)
+        .map((j) => ({ j, k: j.score + tasteBonus(taste, j) }))
+        .sort((a, b) => b.k - a.k)
+        .map((x) => x.j);
+      const out = rest.map((j) => (j.twinPick ? j : sorted.shift()!));
+      return [...d.slice(0, 2), ...out];
+    });
+  }, [taste]);
 
   const refill = useCallback(
     async (current: Job[]) => {
@@ -66,8 +96,27 @@ export default function SwipeScreen({ persona, week, swipes, setSwipes, onWrap, 
     if (!loading && deck.length < 6) refill(deck);
   }, [deck, loading, refill]);
 
+  // Pitch lines: written by Divyam from the real listing, template if unavailable.
+  // The top card's line is prefetched so the button feels instant.
+  const pitches = useRef(new Map<number, Promise<string>>());
+  const getPitch = useCallback(
+    (job: Job) => {
+      if (!pitches.current.has(job.id)) {
+        const fallback = pitchLine(job, persona);
+        pitches.current.set(job.id, api.pitch(job, persona.name.split(' ')[0]).catch(() => fallback));
+      }
+      return pitches.current.get(job.id)!;
+    },
+    [persona],
+  );
+  useEffect(() => {
+    if (deck[0]) getPitch(deck[0]);
+  }, [deck, getPitch]);
+
   const deckRef = useRef(deck);
   deckRef.current = deck;
+  const weekCountRef = useRef(0);
+  weekCountRef.current = weekSwipes.length;
 
   const handleSwipe = useCallback(
     (dir: Dir) => {
@@ -79,11 +128,28 @@ export default function SwipeScreen({ persona, week, swipes, setSwipes, onWrap, 
       setSwipes((s) => [...s, { job, dir, at: Date.now(), week, outcome }]);
       const q = QUIPS[dir];
       setToast({ text: q[Math.floor(Math.random() * q.length)], key: Date.now(), dir });
-      if (dir === 'super' || (dir === 'right' && job.score >= 90 && Math.random() < 0.55)) {
-        setTimeout(() => setMatchJob(job), 150);
-      }
+      const isMatch = dir === 'super' || (dir === 'right' && job.score >= 90 && Math.random() < 0.55);
+      if (isMatch) setTimeout(() => setMatchJob(job), 150);
+
+      // Narrator: always on a match, otherwise an occasional comment (at most one every 4 swipes).
+      const n = narr.current;
+      n.count += 1;
+      n.leftStreak = dir === 'left' ? n.leftStreak + 1 : 0;
+      if (dir !== 'left') n.rights += 1;
+      const weekCount = weekCountRef.current + 1;
+      const say = (line: string) => {
+        n.lastQuip = n.count;
+        speak(line);
+      };
+      if (isMatch) say(dir === 'super' && Math.random() < 0.5 ? quip('superLike') : matchLine(job, persona));
+      else if (weekCount === WEEK_GOAL) say(quip('weekDone'));
+      else if (n.count - n.lastQuip < 4) stop();
+      else if (n.leftStreak === 3) say(quip('leftStreak'));
+      else if (dir === 'right' && n.rights === 1) say(quip('firstRight'));
+      else if (n.count === 10) say(quip('milestone'));
+      else stop();
     },
-    [setSwipes, week],
+    [setSwipes, week, persona],
   );
 
   const undo = () => {
@@ -95,10 +161,10 @@ export default function SwipeScreen({ persona, week, swipes, setSwipes, onWrap, 
 
   const trigger = useCallback(
     (d: Dir) => {
-      if (!deck.length || force || matchJob || infoJob) return;
+      if (!deck.length || force || matchJob || infoJob || bossJob) return;
       setForce(d);
     },
-    [deck.length, force, matchJob, infoJob],
+    [deck.length, force, matchJob, infoJob, bossJob],
   );
 
   useEffect(() => {
@@ -170,6 +236,9 @@ export default function SwipeScreen({ persona, week, swipes, setSwipes, onWrap, 
         </button>
 
         <div className="flex items-center gap-2">
+          <button onClick={toggleMute} className="glass rounded-full p-2.5" title={voice.muted ? 'Unmute narrator' : 'Mute narrator'}>
+            {voice.muted ? <VolumeX className="h-5 w-5 text-white/50" /> : <Volume2 className="h-5 w-5" />}
+          </button>
           <button onClick={() => setDrawer(true)} className="glass relative rounded-full p-2.5" title="Matches">
             <Inbox className="h-5 w-5" />
             {totalLikes > 0 && (
@@ -201,6 +270,25 @@ export default function SwipeScreen({ persona, week, swipes, setSwipes, onWrap, 
         )}
       </AnimatePresence>
 
+      <AnimatePresence mode="wait">
+        {tasteChip && (
+          <motion.div
+            key={tasteChip.likes.join('|') + tasteChip.avoid}
+            initial={{ opacity: 0, y: -8, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0 }}
+            className="glass mx-auto mt-3 flex max-w-[92vw] items-center gap-2 overflow-hidden rounded-full px-4 py-1.5 text-xs"
+            title="Your deck re-ranks itself after every swipe"
+          >
+            <span className="shrink-0 font-bold text-violet">🧠 Learning your type</span>
+            <span className="truncate text-white/80">
+              {tasteChip.likes.join(' · ')}
+              {tasteChip.avoid && <span className="text-pink/80">{tasteChip.likes.length ? ' · ' : ''}not into {tasteChip.avoid}</span>}
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Deck */}
       <div className="relative flex min-h-0 flex-1 items-center justify-center px-4">
         <div className="relative h-[min(560px,68vh)] w-[min(380px,92vw)]">
@@ -218,12 +306,12 @@ export default function SwipeScreen({ persona, week, swipes, setSwipes, onWrap, 
             </div>
           )}
           {deck.slice(0, 3).map((job, i) => (
-            <JobCard key={job.id} job={job} depth={i} force={i === 0 ? force : null} onSwipe={handleSwipe} onInfo={() => setInfoJob(job)} />
+            <JobCard key={job.id} job={job} depth={i} force={i === 0 ? force : null} onSwipe={handleSwipe} onInfo={() => setInfoJob(job)} onPitch={() => speak(getPitch(job), { tag: `pitch-${job.id}` })} pitching={voice.tag === `pitch-${job.id}`} />
           ))}
         </div>
 
         <AnimatePresence>
-          {toast && (
+          {toast && !voice.caption && (
             <motion.div
               key={toast.key}
               className={`pointer-events-none absolute bottom-2 rounded-full px-4 py-2 text-sm font-semibold ${toast.dir === 'left' ? 'bg-white/10' : toast.dir === 'super' ? 'bg-cyan/25 text-cyan' : 'bg-mint/20 text-mint'}`}
@@ -255,8 +343,30 @@ export default function SwipeScreen({ persona, week, swipes, setSwipes, onWrap, 
       </div>
       <div className="hidden pb-3 text-center text-xs text-white/35 md:block">← pass · ↑ super apply · → apply · tap ⓘ for the full listing</div>
 
-      <MatchOverlay job={matchJob} persona={persona} onClose={() => setMatchJob(null)} />
-      <JobSheet job={infoJob} onClose={() => setInfoJob(null)} />
+      {!bossJob && <VoiceCaption />}
+      <MatchOverlay
+        job={matchJob}
+        persona={persona}
+        onClose={() => setMatchJob(null)}
+        onNegotiate={() => {
+          setBossJob(matchJob);
+          setMatchJob(null);
+        }}
+      />
+      <AnimatePresence>
+        {bossJob && (
+          <BossFight
+            job={bossJob}
+            persona={persona}
+            matches={weekSwipes.filter((s) => s.dir !== 'left').length}
+            onDone={(r) => {
+              if (r) setSwipes((all) => all.map((s) => (s.job.id === bossJob.id && s.week === week ? { ...s, negotiated: r } : s)));
+              setBossJob(null);
+            }}
+          />
+        )}
+      </AnimatePresence>
+      <JobSheet job={infoJob} persona={persona} onClose={() => setInfoJob(null)} />
       <MatchesDrawer open={drawer} swipes={swipes} week={week} onClose={() => setDrawer(false)} />
     </div>
   );

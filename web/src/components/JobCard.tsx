@@ -1,5 +1,5 @@
 import { animate, motion, useMotionValue, useTransform, type PanInfo } from 'framer-motion';
-import { Briefcase, Clock, Info, MapPin, Users, Wallet } from 'lucide-react';
+import { Briefcase, Clock, Info, Mic, MapPin, Users, Wallet } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { companyColors, daysAgo, monogram, salary, shortCity } from '../lib';
 import type { Dir, Job } from '../types';
@@ -42,9 +42,11 @@ type Props = {
   force: Dir | null;
   onSwipe: (d: Dir) => void;
   onInfo: () => void;
+  onPitch: () => void;
+  pitching: boolean;
 };
 
-export default function JobCard({ job, depth, force, onSwipe, onInfo }: Props) {
+export default function JobCard({ job, depth, force, onSwipe, onInfo, onPitch, pitching }: Props) {
   const x = useMotionValue(0);
   const y = useMotionValue(0);
   const rotate = useTransform(x, [-300, 300], [-22, 22]);
@@ -123,6 +125,11 @@ export default function JobCard({ job, depth, force, onSwipe, onInfo }: Props) {
               <Clock className="h-3 w-3" /> {daysAgo(job.postedOn)}
             </span>
           </div>
+          {job.twinPick && (
+            <div className="absolute top-12 left-4 rounded-full bg-violet/90 px-3 py-1 text-xs font-bold shadow-lg backdrop-blur">
+              🔮 Twin pick · hirist scored {job.twinPick.score}
+            </div>
+          )}
           <div className="absolute top-3 right-3">
             <MatchRing score={job.score} />
           </div>
@@ -180,6 +187,18 @@ export default function JobCard({ job, depth, force, onSwipe, onInfo }: Props) {
                 />
               </div>
             </div>
+            {isTop && (
+              <motion.button
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={onPitch}
+                animate={pitching ? { scale: [1, 1.12, 1] } : { scale: 1 }}
+                transition={pitching ? { repeat: Infinity, duration: 0.8 } : {}}
+                className="flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-gradient-to-r from-pink to-violet px-3 text-xs font-bold shadow-[0_0_20px_-4px_#ff3d8b]"
+                aria-label="Hear their pitch"
+              >
+                <Mic className="h-3.5 w-3.5" /> {pitching ? 'Talking…' : 'Hear pitch'}
+              </motion.button>
+            )}
             {isTop && (
               <button
                 onPointerDown={(e) => e.stopPropagation()}

@@ -113,6 +113,13 @@ export default function ProfileReveal({ persona, onContinue }: { persona: Person
       >
         <div className="mb-4 text-center font-display text-sm tracking-[0.3em] text-white/50 uppercase">Your dev card</div>
         <DevCard persona={persona} />
+        <div className="mt-4 text-center text-xs text-white/45">
+          {persona.source === 'divyam'
+            ? '✨ Resume read by an LLM, routed by Divyam'
+            : persona.source === 'heuristic'
+              ? 'Resume read by our quick parser'
+              : 'Demo profile'}
+        </div>
       </motion.div>
 
       <motion.div className="mt-10 w-full max-w-md lg:mt-0" initial={{ opacity: 0, x: 40 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.6 }}>

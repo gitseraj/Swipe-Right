@@ -1,3 +1,4 @@
+import { chat, llmEnabled, parseJson } from './llm.ts';
 import { callTool } from './mcp.ts';
 
 export type ResumeProfile = {
@@ -6,37 +7,40 @@ export type ResumeProfile = {
   experienceYears: number;
   city: string | null;
   skills: string[]; // exact hirist skill names
-  source: 'vidya' | 'heuristic' | 'demo';
+  source: 'divyam' | 'heuristic' | 'demo';
 };
 
 // ---------------------------------------------------------------------------
-// vidya.ai hook. Set VIDYA_API_URL (+ VIDYA_API_KEY) and implement the mapping
-// below once we know vidya's response shape. Until then we fall back to the
-// local heuristic parser, which is good enough for a demo.
+// Divyam (smart tier): an LLM reads the resume and maps skills onto hirist's
+// exact skill names. Falls back to the local heuristic parser on any failure.
 // ---------------------------------------------------------------------------
-async function parseWithVidya(text: string): Promise<ResumeProfile | null> {
-  const url = process.env.VIDYA_API_URL;
-  if (!url) return null;
+async function parseWithLLM(text: string): Promise<ResumeProfile | null> {
+  if (!llmEnabled()) return null;
   try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.VIDYA_API_KEY ?? ''}` },
-      body: JSON.stringify({ resume_text: text }),
-    });
-    if (!res.ok) throw new Error(`vidya HTTP ${res.status}`);
-    const v: any = await res.json();
-    // TODO: adjust once vidya's schema is known.
-    const skills = await normaliseSkills(v.skills ?? []);
+    const dict = await getSkillDict();
+    const reply = await chat(
+      'smart',
+      `You extract structured data from tech resumes for an Indian job platform. Reply with ONLY a JSON object:
+{"name": string, "headline": string (current or most recent job title), "experience_years": number (total professional experience, decimals ok),
+ "city": string|null (current Indian city, e.g. "Bangalore", "Gurgaon", "Hyderabad"), "skills": string[] (up to 18, most important first)}
+For skills, prefer these exact platform spellings when one fits: ${dict.join(', ')}.
+Only include technical skills actually evidenced in the resume. Never include job titles as skills.`,
+      text.slice(0, 12000),
+      700,
+    );
+    const v = parseJson<any>(reply);
+    const skills = await normaliseSkills(Array.isArray(v.skills) ? v.skills.slice(0, 18) : []);
+    if (skills.length < 2) return null;
     return {
-      name: v.name ?? 'Mystery Techie',
-      headline: v.headline ?? v.title ?? 'Software Engineer',
-      experienceYears: Number(v.experience_years ?? v.experienceYears ?? 3),
-      city: v.city ?? null,
+      name: String(v.name || 'Mystery Techie'),
+      headline: String(v.headline || 'Software Engineer'),
+      experienceYears: Math.max(0, Math.min(40, Number(v.experience_years) || 3)),
+      city: v.city ? String(v.city) : null,
       skills,
-      source: 'vidya',
+      source: 'divyam',
     };
   } catch (e) {
-    console.warn('[vidya] failed, falling back to heuristic:', (e as Error).message);
+    console.warn('[divyam] resume parse failed, falling back to heuristic:', (e as Error).message);
     return null;
   }
 }
@@ -139,8 +143,8 @@ function titleCase(s: string) {
 }
 
 export async function parseResume(text: string): Promise<ResumeProfile> {
-  const viaVidya = await parseWithVidya(text);
-  if (viaVidya) return viaVidya;
+  const viaLLM = await parseWithLLM(text);
+  if (viaLLM) return viaLLM;
 
   const dict = await getSkillDict();
   const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);

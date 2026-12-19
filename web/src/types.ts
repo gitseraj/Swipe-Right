@@ -17,7 +17,7 @@ export type Persona = {
   experienceYears: number;
   city: string | null;
   skills: string[];
-  source: 'vidya' | 'heuristic' | 'demo';
+  source: 'divyam' | 'heuristic' | 'demo';
   archetype: { title: string; emoji: string; power: string; gradient: [string, string] };
   level: number;
   levelName: string;
@@ -45,6 +45,40 @@ export type Job = {
   shortlistRate: number;
   score: number;
   reasons: string[];
+  twinPick?: { score: number; reason: string } | null;
+};
+
+export type Insights = {
+  flags: { tone: 'green' | 'red' | 'neutral'; emoji: string; text: string }[];
+  responseRate: number | null;
+  applicantsTotal: number;
+  cameFrom: string[];
+  wentTo: string[];
+  competition: {
+    jobSkills: number;
+    youMatch: number;
+    youMatchSkills: string[];
+    beat: number;
+    rivals: { headline: string; experience: number; city: string; expectedCtc: number | null; notice: string | null; matched: number; score: number; status: string }[];
+  };
+};
+
+export type Twin = {
+  id: number;
+  name: string;
+  headline: string;
+  experience: number;
+  city: string;
+  currentCompany: string;
+  currentCtc: number | null;
+  expectedCtc: number | null;
+  notice: string | null;
+  degree: string | null;
+  sharedSkills: string[];
+  theirExtraSkills: string[];
+  workHistory: { designation: string | null; company: string; start: number; end: number | null }[];
+  applicationsTotal: number;
+  outcomes: Record<string, number>;
 };
 
 export type Dir = 'left' | 'right' | 'super';
@@ -56,5 +90,6 @@ export type Swipe = {
   at: number;
   week: number;
   outcome?: Outcome; // only for right / super
+  negotiated?: { from: number; to: number };
   simulated?: boolean;
 };
