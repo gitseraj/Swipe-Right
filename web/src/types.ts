@@ -82,6 +82,28 @@ export type Twin = {
 };
 
 export type Dir = 'left' | 'right' | 'super';
+export type InteractionAction = Dir | 'save';
+
+export type BehavioralInteraction = {
+  jobId: number;
+  action: InteractionAction;
+  weight: number;
+  title: string;
+  skills: string[];
+  category: string;
+  location: string;
+  salary: string;
+  workMode: string;
+  at: number;
+};
+
+export type BehavioralRankResult = {
+  learnedPreferences: string;
+  preferredCategoriesAndTech: string[];
+  lessPreferredCategories: string[];
+  scores: Array<{ id: number; score: number; reason: string }>;
+  aiPowered: boolean;
+};
 export type Outcome = 'Called' | 'Shortlisted' | 'Viewed' | 'Ghosted' | 'Rejected';
 
 export type Swipe = {

@@ -1,4 +1,4 @@
-import type { Insights, Job, Persona, Twin } from './types';
+import type { BehavioralInteraction, BehavioralRankResult, Insights, Job, Persona, Twin } from './types';
 
 async function j<T>(res: Response): Promise<T> {
   const body = await res.json().catch(() => ({}));
@@ -50,4 +50,27 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ city, topSkill }),
     }).then(j<any>),
+  rankRecommendations: (
+    history: BehavioralInteraction[],
+    opportunities: Job[],
+    role: 'candidate' | 'recruiter' = 'candidate',
+  ) =>
+    fetch('/api/recommendations/rank', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        history,
+        opportunities: opportunities.map((o) => ({
+          id: o.id,
+          title: o.title,
+          company: o.company,
+          skills: o.skills,
+          cities: o.cities,
+          workMode: o.workMode,
+          minSal: o.minSal,
+          maxSal: o.maxSal,
+        })),
+        role,
+      }),
+    }).then(j<BehavioralRankResult>),
 };

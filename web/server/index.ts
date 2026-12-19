@@ -15,6 +15,7 @@ const { buildPersona } = await import('./persona.ts');
 const { tts, voiceEnabled, voiceBlockedReason } = await import('./voice.ts');
 const { jobInsights, findTwin, pitch, negotiationSetup, recruiterLine } = await import('./insights.ts');
 const { llmEnabled } = await import('./llm.ts');
+const { rankWithDivyamBehavior } = await import('./behavioral.ts');
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
@@ -236,6 +237,16 @@ app.post(
     if (!voiceEnabled()) return res.status(503).json({ error: 'no-key' });
     const audio = await tts(text);
     res.set({ 'Content-Type': 'audio/mpeg', 'Cache-Control': 'public, max-age=86400' }).send(audio);
+  }),
+);
+
+// ---- Behavioral Recommendation Engine (Divyam AI) --------------------------
+app.post(
+  '/api/recommendations/rank',
+  wrap(async (req, res) => {
+    const { history = [], opportunities = [], role = 'candidate' } = req.body ?? {};
+    const result = await rankWithDivyamBehavior(history, opportunities, role);
+    res.json(result);
   }),
 );
 

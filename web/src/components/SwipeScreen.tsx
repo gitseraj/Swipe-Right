@@ -1,9 +1,9 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Gift, Heart, Inbox, RotateCcw, Star, Volume2, VolumeX, X } from 'lucide-react';
+import { Bookmark, Gift, Heart, Inbox, RotateCcw, Sparkles, Star, Volume2, VolumeX, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
-import { APP_NAME, seeded, simulateOutcome, WEEK_GOAL } from '../lib';
-import type { Dir, Job, Persona, Swipe } from '../types';
+import { APP_NAME, salary, seeded, simulateOutcome, usePersisted, WEEK_GOAL } from '../lib';
+import type { BehavioralInteraction, Dir, InteractionAction, Job, Persona, Swipe } from '../types';
 import { matchLine, pitchLine, quip } from '../lines';
 import { speak, stop, toggleMute, useVoice } from '../voice';
 import JobCard from './JobCard';
@@ -38,6 +38,9 @@ export default function SwipeScreen({ persona, week, swipes, setSwipes, onWrap, 
   const [bossJob, setBossJob] = useState<Job | null>(null);
   const [drawer, setDrawer] = useState(false);
   const [toast, setToast] = useState<{ text: string; key: number; dir: Dir } | null>(null);
+  const [behaviorHistory, setBehaviorHistory] = usePersisted<BehavioralInteraction[]>('candidate_behavior_history', []);
+  const [learnedNote, setLearnedNote] = useState<string | null>(null);
+  const rankTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fetching = useRef(false);
   const voice = useVoice();
   const narr = useRef({ leftStreak: 0, rights: 0, count: 0, lastQuip: -99 });
@@ -118,11 +121,54 @@ export default function SwipeScreen({ persona, week, swipes, setSwipes, onWrap, 
   const weekCountRef = useRef(0);
   weekCountRef.current = weekSwipes.length;
 
+  const WEIGHTS: Record<InteractionAction, number> = { right: 3, left: -2, super: 4, save: 2 };
+
+  const recordAndRerank = useCallback(
+    (job: Job, action: InteractionAction, remaining: Job[]) => {
+      const entry: BehavioralInteraction = {
+        jobId: job.id,
+        action,
+        weight: WEIGHTS[action],
+        title: job.title,
+        skills: job.skills,
+        category: job.title.split(' ').slice(0, 2).join(' '),
+        location: job.cities[0] ?? 'India',
+        salary: salary(job),
+        workMode: job.workMode,
+        at: Date.now(),
+      };
+      const nextHistory = [...behaviorHistory, entry];
+      setBehaviorHistory(nextHistory);
+
+      if (rankTimer.current) clearTimeout(rankTimer.current);
+      if (!remaining.length) return;
+      rankTimer.current = setTimeout(() => {
+        api
+          .rankRecommendations(nextHistory, remaining, 'candidate')
+          .then((res) => {
+            if (res.learnedPreferences) setLearnedNote(res.learnedPreferences);
+            const scoreMap = new Map(res.scores.map((s) => [s.id, s]));
+            setDeck((curr) =>
+              [...curr]
+                .map((j) => {
+                  const hit = scoreMap.get(j.id);
+                  return hit ? { ...j, score: hit.score, reasons: [hit.reason, ...j.reasons.slice(1)] } : j;
+                })
+                .sort((a, b) => b.score - a.score),
+            );
+          })
+          .catch(() => {});
+      }, 350);
+    },
+    [behaviorHistory, setBehaviorHistory],
+  );
+
   const handleSwipe = useCallback(
     (dir: Dir) => {
       setForce(null);
       const job = deckRef.current[0];
       if (!job) return;
+      const remaining = deckRef.current.filter((j) => j.id !== job.id);
       setDeck((d) => (d[0]?.id === job.id ? d.slice(1) : d));
       const outcome = dir === 'left' ? undefined : simulateOutcome(job, dir === 'super');
       setSwipes((s) => [...s, { job, dir, at: Date.now(), week, outcome }]);
@@ -148,9 +194,18 @@ export default function SwipeScreen({ persona, week, swipes, setSwipes, onWrap, 
       else if (dir === 'right' && n.rights === 1) say(quip('firstRight'));
       else if (n.count === 10) say(quip('milestone'));
       else stop();
+
+      recordAndRerank(job, dir, remaining);
     },
-    [setSwipes, week, persona],
+    [recordAndRerank, setSwipes, week, persona],
   );
+
+  const handleSave = useCallback(() => {
+    const job = deckRef.current[0];
+    if (!job) return;
+    setToast({ text: 'Saved (+2) 🔖', key: Date.now(), dir: 'right' });
+    recordAndRerank(job, 'save', deckRef.current.slice(1));
+  }, [recordAndRerank]);
 
   const undo = () => {
     const last = weekSwipes[weekSwipes.length - 1];
@@ -326,6 +381,13 @@ export default function SwipeScreen({ persona, week, swipes, setSwipes, onWrap, 
         </AnimatePresence>
       </div>
 
+      {learnedNote && (
+        <div className="mx-auto mb-1 flex max-w-[380px] items-center gap-1.5 rounded-full bg-white/8 px-3 py-1 text-[11px] text-cyan/90">
+          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{learnedNote}</span>
+        </div>
+      )}
+
       {/* Controls */}
       <div className="flex items-center justify-center gap-4 pt-2 pb-6 md:gap-6">
         <CtrlBtn onClick={undo} size="sm" title="Undo" disabled={!weekSwipes.length}>
@@ -336,6 +398,9 @@ export default function SwipeScreen({ persona, week, swipes, setSwipes, onWrap, 
         </CtrlBtn>
         <CtrlBtn onClick={() => trigger('super')} size="sm" title="Super apply (↑)" glow="#00d4ff">
           <Star className="h-5 w-5 fill-cyan text-cyan" />
+        </CtrlBtn>
+        <CtrlBtn onClick={handleSave} size="sm" title="Save (+2)" glow="#ffb13d" disabled={!deck.length}>
+          <Bookmark className="h-5 w-5 text-amber" />
         </CtrlBtn>
         <CtrlBtn onClick={() => trigger('right')} size="lg" title="Apply (→)" glow="#00e5a0">
           <Heart className="h-8 w-8 fill-mint text-mint" />
